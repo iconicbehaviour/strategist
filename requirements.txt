@@ -1,0 +1,15 @@
+langchain
+langchain-google-genai
+langchain-qdrant
+langchain-text-splitters
+qdrant-client
+pypdf
+python-pptx
+python-dotenv
+rank-bm25
+trafilatura
+youtube-transcript-api
+flashrank
+fastapi
+uvicorn[standard]
+python-multipart

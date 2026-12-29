@@ -1,0 +1,67 @@
+[
+  {
+    "id": "tech_reintermediation",
+    "question": "What is the difference between reintermediation and infomediation in technology strategy?",
+    "expected_courses": ["tech_strategy"],
+    "expected_source_substrings": ["handout.pdf"],
+    "expected_keywords": ["reintermediation", "infomediation"],
+    "should_abstain": false
+  },
+  {
+    "id": "tech_course_scope",
+    "question": "What topics and readings are covered in the MG 8673 Technology Strategy syllabus?",
+    "expected_courses": ["tech_strategy"],
+    "expected_source_substrings": ["Syllabus"],
+    "expected_keywords": ["MG 8673"],
+    "should_abstain": false
+  },
+  {
+    "id": "design_systems_thinking",
+    "question": "How do causal loop diagrams and feedback loops help diagnose unintended consequences in systems thinking?",
+    "expected_courses": ["design_strategy"],
+    "expected_source_substrings": ["NYU_DS_"],
+    "expected_keywords": ["feedback", "system"],
+    "should_abstain": false
+  },
+  {
+    "id": "design_synthetic_users",
+    "question": "What are the risks and trade-offs of using synthetic users during human-centered design research?",
+    "expected_courses": ["design_strategy"],
+    "expected_source_substrings": ["NYU_DS_"],
+    "expected_keywords": ["synthetic"],
+    "should_abstain": false
+  },
+  {
+    "id": "design_problem_framing",
+    "question": "How should we frame an ambiguous business problem before jumping into solutions?",
+    "expected_courses": ["design_strategy"],
+    "expected_source_substrings": ["NYU_DS_"],
+    "expected_keywords": ["problem", "frame"],
+    "should_abstain": false
+  },
+  {
+    "id": "genai_strategy_reinvention",
+    "question": "How does generative AI drive business strategy reinvention and what should organizations consider with agentic AI?",
+    "expected_courses": ["genai_business_strategy"],
+    "expected_source_substrings": ["Beyond Data", "Lesson"],
+    "expected_keywords": ["agent", "AI"],
+    "should_abstain": false,
+    "min_course_chunks": 100
+  },
+  {
+    "id": "ood_claude_tokens",
+    "question": "What is the best way to token optimise for Claude Code?",
+    "expected_courses": [],
+    "expected_source_substrings": [],
+    "expected_keywords": [],
+    "should_abstain": true
+  },
+  {
+    "id": "ood_sourdough",
+    "question": "How do I maintain a sourdough starter and bake a crusty loaf at home?",
+    "expected_courses": [],
+    "expected_source_substrings": [],
+    "expected_keywords": [],
+    "should_abstain": true
+  }
+]

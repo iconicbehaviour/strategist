@@ -1,0 +1,26 @@
+{
+  "product_design_studio": {
+    "course_name": "Product Design Studio",
+    "cognitive_lens": "Translating ambiguous user problems into tangible product concepts, rapid prototypes, and validated user journeys.",
+    "thinking_modes": ["prototyping", "user_research", "value_proposition", "usability_testing", "product_execution"],
+    "activation_cue": "Activate when the user needs to move from strategy to concrete product features, user flows, MVP scoping, or validation experiments."
+  },
+  "tech_strategy": {
+    "course_name": "Technology Strategy",
+    "cognitive_lens": "Aligning technology architecture, R&D investments, and platform ecosystems with business objectives and competitive moats.",
+    "thinking_modes": ["business_alignment", "competitive_moats", "platform_strategy", "build_vs_buy", "value_capture"],
+    "activation_cue": "Activate when evaluating tech ROI, defensibility, ecosystem positioning, adoption curves, or strategic trade-offs."
+  },
+  "design_strategy": {
+    "course_name": "Design Strategy",
+    "cognitive_lens": "Solving complex, systemic business problems using human-centered design, analytical synthesis, and systems thinking.",
+    "thinking_modes": ["human_centered_design", "systems_thinking", "problem_framing", "root_cause_analysis", "second_order_effects"],
+    "activation_cue": "Activate when reframing messy problems, mapping stakeholders/feedback loops, or spotting unintended organizational consequences."
+  },
+  "genai_business_strategy": {
+    "course_name": "Gen AI Driven Business Strategy",
+    "cognitive_lens": "Capturing business value from generative AI through workflow redesign, proprietary data flywheels, unit economics, and AI governance.",
+    "thinking_modes": ["ai_value_chain", "data_flywheels", "workflow_transformation", "ai_unit_economics", "ai_governance"],
+    "activation_cue": "Activate when assessing AI opportunities, defensibility vs. foundation models, data readiness, or AI operating models."
+  }
+}
