@@ -1,9 +1,9 @@
 import argparse
 import sys
 
-from qdrant_store import COLLECTION_NAME, describe_backend, get_qdrant_client
 from rag_service import build_embeddings, build_llm, load_registry, run_strategist_query
 from retriever import HybridRetriever
+from vector_store import get_vector_store
 
 DEFAULT_QUESTION = (
     "A mid-sized healthcare company wants to launch an internal GenAI clinical assistant. "
@@ -29,17 +29,17 @@ def ask_strategist(question: str, mode: str = "hybrid_rerank", top_k: int = 3) -
         print(str(exc), file=sys.stderr)
         sys.exit(1)
 
-    client = get_qdrant_client()
+    store = get_vector_store()
     try:
-        if not client.collection_exists(COLLECTION_NAME):
+        if not store.exists():
             print(
-                f"Collection '{COLLECTION_NAME}' not found in {describe_backend()}. "
+                f"Index not found in {store.describe()}. "
                 "Run `python ingest.py` (or `python push_to_cloud.py`) first.",
                 file=sys.stderr,
             )
             sys.exit(1)
 
-        retriever = HybridRetriever(client=client, embeddings=embeddings)
+        retriever = HybridRetriever(store=store, embeddings=embeddings)
         result = run_strategist_query(
             question=question,
             retriever=retriever,
@@ -50,7 +50,7 @@ def ask_strategist(question: str, mode: str = "hybrid_rerank", top_k: int = 3) -
             top_k=top_k,
         )
 
-        print(f"Backend: {describe_backend()}")
+        print(f"Backend: {store.describe()}")
         print(
             "Active courses: "
             + (", ".join(f"{k} ({v})" for k, v in result.active_courses.items()) or "none")
@@ -79,7 +79,7 @@ def ask_strategist(question: str, mode: str = "hybrid_rerank", top_k: int = 3) -
         print("\n--- STRATEGIST RESPONSE ---\n")
         print(result.answer)
     finally:
-        client.close()
+        store.close()
 
 
 if __name__ == "__main__":

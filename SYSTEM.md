@@ -6,19 +6,19 @@
 flowchart LR
     User(("User Browser"))
 
-    subgraph Vercel["Vercel (Free Tier)"]
+    subgraph Vercel["Vercel (Free, no card)"]
         UI["web/ (Next.js UI)<br/>Passcode gate + chat + trace + upload"]
     end
 
-    subgraph HFSpace["Hugging Face Spaces Docker (Free Tier)"]
-        API["api.py (FastAPI)<br/>Auth + SSRF check + CORS"]
+    subgraph Render["Render Free Docker (no card)"]
+        API["api.py (FastAPI)<br/>Passcode auth + SSRF check + CORS"]
         Service["rag_service.py<br/>Route + retry + synthesize"]
         Ret["retriever.py<br/>Dense + BM25 (RRF)"]
-        Rank["FlashRank (.models_cache/)<br/>Local reranker + threshold"]
+        Rank["FlashRank (optional)<br/>Local reranker + threshold"]
     end
 
-    subgraph CloudData["Cloud Data & AI (Free Tier)"]
-        Qdrant[("Qdrant Cloud<br/>Vectors + payload indexes")]
+    subgraph CloudData["Cloud Data & AI (Free, no card)"]
+        Pinecone[("Pinecone Starter (2 GB)<br/>3072-dim cosine vectors")]
         Gemini["Gemini API<br/>Embeddings + 3.5 Flash-Lite"]
         WebYT["Web articles + YouTube"]
     end
@@ -27,6 +27,7 @@ flowchart LR
         Files[".pdf / .pptx / .md / .txt"]
         Extract["extract_links.py -> links.txt"]
         Ingest["ingest.py (cache + resume)"]
+        QdrantLocal[("qdrant_db/ (local)")]
         Push["push_to_cloud.py<br/>Copy vectors (0 API calls)"]
         Eval["eval.py + eval_questions.json"]
     end
@@ -34,12 +35,12 @@ flowchart LR
     User --> UI
     UI -->|"HTTPS + X-App-Passcode"| API
     API --> Service --> Ret --> Rank
-    Ret --> Qdrant
+    Ret --> Pinecone
     Service --> Gemini
-    API -->|"Upload / URL ingest"| Qdrant
+    API -->|"Upload / URL ingest"| Pinecone
     API --> WebYT
-    Files --> Extract --> Ingest
-    Ingest --> Push --> Qdrant
+    Files --> Extract --> Ingest --> QdrantLocal
+    QdrantLocal --> Push --> Pinecone
     Eval -.-> Ret
 ```
 
@@ -63,11 +64,15 @@ flowchart LR
 16. Created `eval.py` and `eval_questions.json` (`--offline` tested; `--compare` ready).
 17. Created this running `SYSTEM.md` file.
 18. Installed `fastapi`, `uvicorn[standard]`, and `python-multipart`.
-19. Built `qdrant_store.py` (auto-switches between local `qdrant_db/` and Qdrant Cloud via `QDRANT_URL`, adds payload indexes, deletes stale sources).
-20. Built `push_to_cloud.py` to copy all local vectors to Qdrant Cloud with zero embedding calls.
-21. Extracted shared routing, retry/backoff, abstention, and synthesis logic into `rag_service.py` (used by both `strategist.py` and `api.py`).
+19. Built `qdrant_store.py` (local `qdrant_db/` or Qdrant Cloud, payload indexes, stale-source deletion).
+20. Built `push_to_cloud.py` to copy all local vectors to cloud with zero embedding calls.
+21. Extracted shared routing, retry/backoff, abstention, and synthesis logic into `rag_service.py`.
 22. Built `api.py` (FastAPI) with passcode auth, CORS, SSRF-safe URL ingest, file upload with stale-chunk replace, source deletion, and `/health`.
-23. Removed `QdrantVectorStore` wrapper from `retriever.py` — calls `client.query_points` directly to eliminate a wasted startup `"dummy_text"` embedding call.
-24. Added `Dockerfile` and `.dockerignore` for Hugging Face Spaces Docker (port 7860).
+23. Removed `QdrantVectorStore` wrapper from `retriever.py` to eliminate a wasted startup `"dummy_text"` embedding call.
+24. Added `Dockerfile` and `.dockerignore`.
 25. Built `web/` (Next.js 15 + TypeScript + Tailwind) with passcode gate, chat + retrieval trace, and Knowledge Base upload/URL/delete UI.
-26. Verified FastAPI tests (`/health`, 401/200 auth, SSRF block, direct Qdrant dense search) and full Next.js production build.
+26. Verified FastAPI tests and full Next.js production build.
+27. Initialized clean root Git repo and pushed to `iconicbehaviour/strategist` on GitHub (`main`).
+28. Installed `pinecone` (`11.1.0`) and built `vector_store.py` unifying local Qdrant, Qdrant Cloud, and Pinecone Starter (no credit card).
+29. Updated `push_to_cloud.py`, `retriever.py`, `api.py`, `ingest.py`, `strategist.py`, `eval.py`, and `Dockerfile` to use `vector_store.py` (plus `DISABLE_RERANKER=1` option for Render Free 512 MB RAM).
+30. Updated deployment target in docs from Qdrant Cloud + HF Spaces Docker to Pinecone Starter + Render Free Docker + Vercel (all no credit card).

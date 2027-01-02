@@ -16,12 +16,11 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pptx import Presentation
 from pypdf import PdfReader
-from qdrant_client import QdrantClient, models
-from qdrant_client.models import Distance, VectorParams
+from qdrant_client import QdrantClient
 import trafilatura
 from youtube_transcript_api import YouTubeTranscriptApi
 
-from qdrant_store import COLLECTION_NAME, describe_backend, ensure_payload_indexes, get_qdrant_client
+from vector_store import VectorRecord, get_vector_store
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 REGISTRY_PATH = PROJECT_ROOT / "courses_registry.json"
@@ -331,27 +330,6 @@ def doc_id_from_fingerprint(fingerprint: str) -> str:
     return uuid.uuid5(ID_NAMESPACE, fingerprint).hex
 
 
-def load_existing_fingerprints(client: QdrantClient) -> set[str]:
-    existing: set[str] = set()
-    offset = None
-    while True:
-        points, offset = client.scroll(
-            collection_name=COLLECTION_NAME,
-            limit=256,
-            offset=offset,
-            with_payload=True,
-            with_vectors=False,
-        )
-        for pt in points:
-            payload = pt.payload or {}
-            content = payload.get("page_content", "")
-            meta = payload.get("metadata") or {}
-            existing.add(doc_fingerprint(content, meta))
-        if offset is None:
-            break
-    return existing
-
-
 def parse_retry_delay_seconds(error_text: str) -> float | None:
     match = re.search(r"retry in (\d+(?:\.\d+)?)s", error_text, flags=re.IGNORECASE)
     if match:
@@ -435,17 +413,20 @@ def build_index(rebuild: bool = False, fetch_only: bool = False) -> None:
     embedding_model = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
     embeddings = GoogleGenerativeAIEmbeddings(model=embedding_model)
 
-    backend_desc = describe_backend()
-    client = get_qdrant_client()
+    store = get_vector_store()
+    backend_desc = store.describe()
     try:
-        if rebuild and client.collection_exists(COLLECTION_NAME):
-            print(f"[rebuild] Deleting existing '{COLLECTION_NAME}' collection...")
-            client.delete_collection(COLLECTION_NAME)
+        if rebuild and store.exists():
+            print(f"[rebuild] Clearing existing index in {backend_desc}...")
+            store.delete_all()
 
-        collection_exists = client.collection_exists(COLLECTION_NAME)
-        existing_fingerprints = load_existing_fingerprints(client) if collection_exists else set()
+        existing_fingerprints = (
+            {doc_fingerprint(d.page_content, d.metadata) for d in store.scroll_documents()}
+            if store.exists()
+            else set()
+        )
 
-        # Deduplicate within the scan and skip chunks already stored in Qdrant.
+        # Deduplicate within the scan and skip chunks already stored.
         pending: list[tuple[str, Document]] = []
         seen_in_scan: set[str] = set()
         for doc in all_docs:
@@ -460,7 +441,7 @@ def build_index(rebuild: bool = False, fetch_only: bool = False) -> None:
             print(f"Skipping {skipped} chunk(s) already indexed (or duplicate).")
 
         if not pending:
-            print(f"All chunks are already indexed in {backend_desc} (collection: {COLLECTION_NAME}).")
+            print(f"All chunks are already indexed in {backend_desc}.")
             return
 
         effective_batch = max(1, BATCH_SIZE)
@@ -484,33 +465,23 @@ def build_index(rebuild: bool = False, fetch_only: bool = False) -> None:
             texts = [doc.page_content for _, doc in batch]
             vectors = embed_batch_with_retry(embeddings, texts, history)
 
-            if not collection_exists:
-                client.create_collection(
-                    collection_name=COLLECTION_NAME,
-                    vectors_config=VectorParams(size=len(vectors[0]), distance=Distance.COSINE),
-                )
-                ensure_payload_indexes(client, collection_name=COLLECTION_NAME)
-                collection_exists = True
-
-            points = [
-                models.PointStruct(
+            store.ensure(vector_size=len(vectors[0]))
+            records = [
+                VectorRecord(
                     id=doc_id,
                     vector=vec,
-                    payload={"page_content": doc.page_content, "metadata": doc.metadata},
+                    page_content=doc.page_content,
+                    metadata=doc.metadata,
                 )
                 for (doc_id, doc), vec in zip(batch, vectors)
             ]
-            client.upsert(collection_name=COLLECTION_NAME, points=points)
+            store.upsert(records)
             indexed += len(batch)
-            print(f"Indexed {indexed}/{total} new chunks (total in DB: {client.count(COLLECTION_NAME).count})...")
+            print(f"Indexed {indexed}/{total} new chunks (total in DB: {store.count()})...")
 
-        info = client.get_collection(COLLECTION_NAME)
-        print(
-            f"\nIndexed successfully into {backend_desc} "
-            f"(collection: {COLLECTION_NAME}, points: {info.points_count}, dim: {info.config.params.vectors.size})."
-        )
+        print(f"\nIndexed successfully into {backend_desc} (total vectors: {store.count()}).")
     finally:
-        client.close()
+        store.close()
 
 
 if __name__ == "__main__":

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from qdrant_store import COLLECTION_NAME, get_qdrant_client
 from retriever import HybridRetriever
+from vector_store import get_vector_store
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 REGISTRY_PATH = PROJECT_ROOT / "courses_registry.json"
@@ -208,9 +208,10 @@ def main() -> None:
 
             llm = ChatGoogleGenerativeAI(model=os.getenv("GEMINI_CHAT_MODEL", "gemini-3.5-flash-lite"))
 
-    client = get_qdrant_client()
+    store = get_vector_store()
     try:
-        retriever = HybridRetriever(client=client, embeddings=embeddings)
+        retriever = HybridRetriever(store=store, embeddings=embeddings)
+        print("Backend:", store.describe())
         print("Indexed chunks:", retriever.course_counts())
         active_registry = {
             cid: info for cid, info in full_registry.items() if cid in retriever.populated_courses
@@ -236,7 +237,7 @@ def main() -> None:
                     f"{s['mrr']:>6.2f} {s['abstention_acc']:>7.0%}"
                 )
     finally:
-        client.close()
+        store.close()
 
 
 if __name__ == "__main__":

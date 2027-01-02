@@ -1,37 +1,42 @@
-"""One-time zero-quota migration: copy all vectors + payloads from local qdrant_db/ to Qdrant Cloud."""
+"""One-time zero-quota migration: copy all vectors + payloads from local qdrant_db/ to Pinecone or Qdrant Cloud."""
 
 import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from qdrant_client import QdrantClient, models
+from qdrant_client import QdrantClient
 
-from qdrant_store import COLLECTION_NAME, QDRANT_PATH, ensure_collection
+from qdrant_store import COLLECTION_NAME, QDRANT_PATH
+from vector_store import PineconeStore, QdrantStore, VectorRecord
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-BATCH_SIZE = 128
+BATCH_SIZE = 64
 
 load_dotenv(PROJECT_ROOT / ".env")
 
 
-def main() -> None:
-    url = os.getenv("QDRANT_URL", "").strip()
-    api_key = os.getenv("QDRANT_API_KEY", "").strip() or None
-    if not url:
-        print(
-            "Missing QDRANT_URL in .env.\n"
-            "Create a free cluster at https://cloud.qdrant.io, then set QDRANT_URL and QDRANT_API_KEY in `.env`.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+def choose_target():
+    if os.getenv("PINECONE_API_KEY", "").strip():
+        return PineconeStore()
+    if os.getenv("QDRANT_URL", "").strip():
+        return QdrantStore()
+    print(
+        "No cloud target configured in .env.\n"
+        "Set PINECONE_API_KEY (free, no card at https://app.pinecone.io) "
+        "OR QDRANT_URL + QDRANT_API_KEY in `.env`.",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
+
+def main() -> None:
     if not QDRANT_PATH.exists():
         print(f"No local database found at {QDRANT_PATH}.", file=sys.stderr)
         sys.exit(1)
 
+    target = choose_target()
     local = QdrantClient(path=str(QDRANT_PATH))
-    remote = QdrantClient(url=url, api_key=api_key, timeout=60)
     try:
         if not local.collection_exists(COLLECTION_NAME):
             print(f"Local collection '{COLLECTION_NAME}' not found.", file=sys.stderr)
@@ -40,10 +45,10 @@ def main() -> None:
         info = local.get_collection(COLLECTION_NAME)
         vector_size = info.config.params.vectors.size
         total_local = info.points_count
-        print(f"Local collection '{COLLECTION_NAME}': {total_local} points (dim={vector_size})")
-        print(f"Pushing to Qdrant Cloud ({url}) with ZERO embedding API calls...")
+        print(f"Source: local qdrant_db/ ({total_local} points, dim={vector_size})")
+        print(f"Target: {target.describe()} (ZERO embedding API calls!)")
 
-        ensure_collection(remote, vector_size=vector_size, collection_name=COLLECTION_NAME)
+        target.ensure(vector_size=vector_size)
 
         offset = None
         pushed = 0
@@ -57,21 +62,25 @@ def main() -> None:
             )
             if not records:
                 break
-            points = [
-                models.PointStruct(id=r.id, vector=r.vector, payload=r.payload)
+            batch = [
+                VectorRecord(
+                    id=str(r.id),
+                    vector=list(r.vector),
+                    page_content=(r.payload or {}).get("page_content", ""),
+                    metadata=dict((r.payload or {}).get("metadata") or {}),
+                )
                 for r in records
             ]
-            remote.upsert(collection_name=COLLECTION_NAME, points=points)
-            pushed += len(points)
-            print(f"  Pushed {pushed}/{total_local} points...")
+            target.upsert(batch)
+            pushed += len(batch)
+            print(f"  Pushed {pushed}/{total_local} vectors...")
             if offset is None:
                 break
 
-        remote_count = remote.count(COLLECTION_NAME).count
-        print(f"\nDone! Remote '{COLLECTION_NAME}' now has {remote_count} points.")
+        print(f"\nDone! Target {target.describe()} now reports {target.count()} vectors.")
     finally:
         local.close()
-        remote.close()
+        target.close()
 
 
 if __name__ == "__main__":

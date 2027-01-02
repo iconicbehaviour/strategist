@@ -258,7 +258,11 @@ export default function Home() {
           <h1 className="text-xl font-semibold tracking-tight text-white">NYU Strategist</h1>
           <p className="text-xs text-slate-400">
             {totalChunks} indexed chunks &middot; {health.chat_model || "Gemini"} &middot;{" "}
-            {health.backend.startsWith("Qdrant Cloud") ? "Qdrant Cloud" : "Qdrant Local"}
+            {health.backend.startsWith("Pinecone")
+              ? "Pinecone"
+              : health.backend.startsWith("Qdrant Cloud")
+              ? "Qdrant Cloud"
+              : "Qdrant Local"}
           </p>
         </div>
 

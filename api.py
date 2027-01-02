@@ -13,12 +13,11 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from qdrant_client import models
 
 import ingest
-from qdrant_store import COLLECTION_NAME, delete_source_points, describe_backend, ensure_collection, get_qdrant_client
 from rag_service import build_embeddings, build_llm, load_registry, run_strategist_query
 from retriever import HybridRetriever
+from vector_store import VectorRecord, get_vector_store
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -29,7 +28,7 @@ MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 
 class AppState:
-    client = None
+    store = None
     retriever: HybridRetriever | None = None
     llm = None
     embeddings = None
@@ -44,29 +43,27 @@ state = AppState()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     state.registry = load_registry()
-    state.client = get_qdrant_client()
+    state.store = get_vector_store()
     try:
         state.llm, state.chat_model = build_llm()
         state.embeddings, state.embedding_model = build_embeddings()
     except RuntimeError as exc:
-        # Allow /health to respond even if API key is missing during container smoke tests.
         print(f"[warn] {exc}")
         state.llm = None
         state.embeddings = None
 
     state.retriever = HybridRetriever(
-        client=state.client,
+        store=state.store,
         embeddings=state.embeddings,
-        collection_name=COLLECTION_NAME,
     )
-    print(f"[startup] Backend: {describe_backend()} | Courses: {state.retriever.course_counts()}")
+    print(f"[startup] Backend: {state.store.describe()} | Courses: {state.retriever.course_counts()}")
     if not os.getenv("APP_PASSCODE", "").strip():
-        print("[warn] APP_PASSCODE is unset — API endpoints are open (fine for local dev, set it in production!).")
+        print("[warn] APP_PASSCODE is unset — API endpoints are open (set it in production!).")
     try:
         yield
     finally:
-        if state.client is not None:
-            state.client.close()
+        if state.store is not None:
+            state.store.close()
 
 
 app = FastAPI(title="NYU Strategist API", version="1.0.0", lifespan=lifespan)
@@ -112,19 +109,18 @@ def _upsert_documents(docs: list, course_id: str, replace_existing: bool) -> int
         return 0
     if state.embeddings is None:
         raise HTTPException(status_code=503, detail="GOOGLE_API_KEY is not configured on the server.")
-    if state.client is None or state.retriever is None:
+    if state.store is None or state.retriever is None:
         raise HTTPException(status_code=503, detail="Vector store is not initialized.")
 
     if replace_existing:
         sources = {d.metadata.get("source_file") for d in docs if d.metadata.get("source_file")}
         for src in sources:
-            delete_source_points(state.client, course_id=course_id, source_file=src, collection_name=COLLECTION_NAME)
+            state.store.delete_source(course_id=course_id, source_file=src)
 
-    existing_fps = (
-        ingest.load_existing_fingerprints(state.client)
-        if state.client.collection_exists(COLLECTION_NAME)
-        else set()
-    )
+    existing_fps = {
+        ingest.doc_fingerprint(d.page_content, d.metadata)
+        for d in state.store.scroll_documents()
+    }
     pending = []
     seen = set()
     for doc in docs:
@@ -146,16 +142,17 @@ def _upsert_documents(docs: list, course_id: str, replace_existing: bool) -> int
             vectors = ingest.embed_batch_with_retry(state.embeddings, texts, history)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"Embedding failed: {exc}") from exc
-        ensure_collection(state.client, vector_size=len(vectors[0]), collection_name=COLLECTION_NAME)
-        points = [
-            models.PointStruct(
+        state.store.ensure(vector_size=len(vectors[0]))
+        records = [
+            VectorRecord(
                 id=doc_id,
                 vector=vec,
-                payload={"page_content": doc.page_content, "metadata": doc.metadata},
+                page_content=doc.page_content,
+                metadata=doc.metadata,
             )
             for (doc_id, doc), vec in zip(batch, vectors)
         ]
-        state.client.upsert(collection_name=COLLECTION_NAME, points=points)
+        state.store.upsert(records)
 
     state.retriever.reload()
     return len(pending)
@@ -183,7 +180,7 @@ def health():
     counts = state.retriever.course_counts() if state.retriever else {}
     return {
         "status": "ok",
-        "backend": describe_backend(),
+        "backend": state.store.describe() if state.store else "uninitialized",
         "total_chunks": sum(counts.values()),
         "courses": counts,
         "auth_enabled": bool(os.getenv("APP_PASSCODE", "").strip()),
@@ -202,7 +199,12 @@ def list_courses():
                 src = d.metadata.get("source_file", "Unknown")
                 entry = by_src.setdefault(
                     src,
-                    {"source_file": src, "format": d.metadata.get("format", "unknown"), "chunks": 0, "url": d.metadata.get("url")},
+                    {
+                        "source_file": src,
+                        "format": d.metadata.get("format", "unknown"),
+                        "chunks": 0,
+                        "url": d.metadata.get("url"),
+                    },
                 )
                 entry["chunks"] += 1
             sources_by_course[cid] = sorted(by_src.values(), key=lambda x: x["source_file"].lower())
@@ -365,9 +367,9 @@ def ingest_url(req: UrlIngestRequest):
 def remove_source(req: DeleteSourceRequest):
     if req.course_id not in state.registry:
         raise HTTPException(status_code=400, detail=f"Unknown course_id '{req.course_id}'.")
-    if state.client is None or state.retriever is None:
+    if state.store is None or state.retriever is None:
         raise HTTPException(status_code=503, detail="Vector store is not initialized.")
-    delete_source_points(state.client, course_id=req.course_id, source_file=req.source_file, collection_name=COLLECTION_NAME)
+    state.store.delete_source(course_id=req.course_id, source_file=req.source_file)
     state.retriever.reload()
     return {
         "deleted": True,

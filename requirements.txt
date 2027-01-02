@@ -13,3 +13,4 @@ flashrank
 fastapi
 uvicorn[standard]
 python-multipart
+pinecone

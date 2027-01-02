@@ -4,12 +4,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from langchain_core.documents import Document
-from qdrant_client import QdrantClient, models
 from rank_bm25 import BM25Okapi
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 MODELS_CACHE_DIR = PROJECT_ROOT / ".models_cache"
-COLLECTION_NAME = "strategist_brain"
 RRF_K = 60
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -47,19 +45,17 @@ class RetrievedChunk:
 
 
 class HybridRetriever:
-    """Per-course dense (Qdrant) + BM25 hybrid retriever with RRF and optional FlashRank reranking."""
+    """Per-course dense (Pinecone or Qdrant) + BM25 hybrid retriever with RRF and optional FlashRank reranking."""
 
     def __init__(
         self,
-        client: QdrantClient,
+        store,
         embeddings=None,
-        collection_name: str = COLLECTION_NAME,
         reranker_model: str | None = None,
         min_dense_score: float | None = None,
         min_rerank_score: float | None = None,
     ) -> None:
-        self.client = client
-        self.collection_name = collection_name
+        self.store = store
         self.embeddings = embeddings
         self.min_dense_score = (
             min_dense_score
@@ -72,10 +68,11 @@ class HybridRetriever:
             else float(os.getenv("MIN_RERANK_SCORE", "0.15"))
         )
         self.reranker_model = reranker_model or os.getenv("RERANKER_MODEL", "ms-marco-TinyBERT-L-2-v2")
+        self.reranker_disabled = os.getenv("DISABLE_RERANKER", "").strip().lower() in ("1", "true", "yes")
         self._ranker = None
         self._ranker_failed = False
 
-        # Load all local payloads once (zero API calls) for populated-course discovery and BM25.
+        # Load all payloads once for populated-course discovery and BM25.
         self.docs_by_course: dict[str, list[Document]] = {}
         self.bm25_by_course: dict[str, BM25Okapi] = {}
         self._load_local_corpus()
@@ -83,27 +80,11 @@ class HybridRetriever:
     def _load_local_corpus(self) -> None:
         self.docs_by_course = {}
         self.bm25_by_course = {}
-        if not self.client.collection_exists(self.collection_name):
-            return
-        offset = None
-        while True:
-            points, offset = self.client.scroll(
-                collection_name=self.collection_name,
-                limit=512,
-                offset=offset,
-                with_payload=True,
-                with_vectors=False,
-            )
-            for pt in points:
-                payload = pt.payload or {}
-                meta = payload.get("metadata") or {}
-                cid = meta.get("course_id")
-                if not cid:
-                    continue
-                doc = Document(page_content=payload.get("page_content", ""), metadata=meta)
-                self.docs_by_course.setdefault(cid, []).append(doc)
-            if offset is None:
-                break
+        for doc in self.store.scroll_documents():
+            cid = doc.metadata.get("course_id")
+            if not cid:
+                continue
+            self.docs_by_course.setdefault(cid, []).append(doc)
 
         for cid, docs in self.docs_by_course.items():
             corpus_tokens = [tokenize(d.page_content) for d in docs]
@@ -121,7 +102,7 @@ class HybridRetriever:
         return {cid: len(docs) for cid, docs in sorted(self.docs_by_course.items())}
 
     def _get_ranker(self):
-        if self._ranker is not None or self._ranker_failed:
+        if self.reranker_disabled or self._ranker is not None or self._ranker_failed:
             return self._ranker
         try:
             from flashrank import Ranker
@@ -140,33 +121,8 @@ class HybridRetriever:
     def _dense_search(self, query: str, course_id: str, k: int) -> list[tuple[Document, float]]:
         if self.embeddings is None:
             raise RuntimeError("Embeddings required for dense/hybrid search.")
-        if not self.client.collection_exists(self.collection_name):
-            return []
         query_vec = self.embeddings.embed_query(query)
-        qdrant_filter = models.Filter(
-            must=[
-                models.FieldCondition(
-                    key="metadata.course_id",
-                    match=models.MatchValue(value=course_id),
-                )
-            ]
-        )
-        response = self.client.query_points(
-            collection_name=self.collection_name,
-            query=query_vec,
-            query_filter=qdrant_filter,
-            limit=k,
-            with_payload=True,
-        )
-        hits: list[tuple[Document, float]] = []
-        for pt in response.points:
-            payload = pt.payload or {}
-            doc = Document(
-                page_content=payload.get("page_content", ""),
-                metadata=payload.get("metadata") or {},
-            )
-            hits.append((doc, float(pt.score)))
-        return hits
+        return self.store.query(vector=query_vec, course_id=course_id, limit=k)
 
     def _bm25_search(self, query: str, course_id: str, k: int) -> list[tuple[Document, float]]:
         docs = self.docs_by_course.get(course_id)
@@ -235,7 +191,7 @@ class HybridRetriever:
                 c.passed_threshold = c.dense_score is not None and c.dense_score >= self.min_dense_score
             return selected
 
-        # hybrid_rerank: cross-encoder rerank via local FlashRank
+        # hybrid_rerank: cross-encoder rerank via local FlashRank (skipped if DISABLE_RERANKER=1)
         ranker = self._get_ranker()
         if ranker is None:
             selected = candidates[:top_k]
@@ -255,7 +211,6 @@ class HybridRetriever:
             if chunk.dense_score is not None:
                 chunk.passed_threshold = (chunk.dense_score >= self.min_dense_score) and rerank_ok
             else:
-                # BM25-only candidate must clear a stricter reranker bar to pass.
                 chunk.passed_threshold = chunk.rerank_score >= max(0.5, self.min_rerank_score)
             out.append(chunk)
         return out
